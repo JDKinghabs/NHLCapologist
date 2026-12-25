@@ -20,40 +20,28 @@ It runs on Cloudflare Pages (project `nhlcapologist`, <https://nhlcapologist.pag
 
 | Data | Source | Refreshed |
 |---|---|---|
-| Cap hits, contracts, clauses, bonuses, ages, UFA/RFA status, buried/retained/buyout charges | [Spotrac](https://www.spotrac.com/nhl/cap/) team cap pages | Daily |
-| Standings, official team names | NHL stats API (`api-web.nhle.com/v1/standings/now`) | Daily |
-| Cap ceilings | Spotrac where published; later seasons are projected at +$3.5M a year (floor = ceiling × 0.85 / 1.15) and labelled "Projected". Ceilings the NHL and NHLPA have agreed (through 2027-28) are labelled official when Spotrac's figure matches | Daily |
+| Starting point: cap hits, contracts, clauses, bonuses, buried/retained/buyout charges | [Spotrac](https://www.spotrac.com/nhl/cap/), last full import on the date in `meta.baseline` | No longer |
+| Trades, waiver claims, call-ups, send-downs | NHL rosters (`api-web.nhle.com`) | Daily |
+| New signings, long-term injured reserve, retained salary | [nhl-contracts](https://github.com/ehlersio/nhl-contracts) (CC0) | Daily |
+| Injuries | ESPN's injury list | Daily |
+| Standings, official team names | NHL stats API | Daily |
 
-Only real values are shown. When Spotrac doesn't give a field (an age, a status), the site leaves it blank rather than guessing.
+Spotrac has refused this project's requests (HTTP 403) since 2026-11-18, so the refresh no longer contacts it.
+
+**Payrolls are estimates.** They drift from the official figures because the open sources don't show new buyouts, retained salary nobody reported, moves between two minor-league rosters, or part-season cap accounting. A full import from a licensed source resets the drift.
 
 ## How the data stays fresh
 
-`.github/workflows/refresh-data.yml` runs daily at 09:00 UTC, and can be run by hand from the Actions tab.
+`.github/workflows/refresh-data.yml` runs daily at 09:00 UTC, and can be run by hand from the Actions tab (`dry_run` only logs).
 
-1. **`scripts/refresh-data.js`** reads two Spotrac pages per team, 64 requests at 1.5 s apart with retries:
-   - `/nhl/<team>/cap/_/year/<YYYY>` for the current season: every roster group plus Spotrac's cap totals.
-   - `/nhl/<team>/yearly/` for future seasons, ages and status at expiry.
-2. Each page is checked against Spotrac's own totals before it's used. A page that doesn't add up (an alternate layout, a bad row) is refused, and that team keeps its last good data. Pages that fail are tried once more after the rest of the run (Spotrac sometimes serves a broken page for a few minutes).
-3. Players and contracts are rebuilt from the cap sheets: a player's consecutive seasons with one team at one cap hit make one contract.
-4. On July 1 the season window rolls forward: the finished season drops off and a new final season is added with a projected ceiling.
-5. **`scripts/refresh-standings.mjs`** updates the standings once the NHL has current-season games.
-6. **`scripts/validate-data.mjs`** checks the result. It recomputes every team's payroll with the site's own code and compares it with Spotrac's totals; it also checks that every sheet player has a contract, and it checks positions, ages, duplicate players and overlapping contracts. **If validation fails, nothing is committed.**
-7. If the data changed, it's committed to `main`, and Cloudflare Pages redeploys. Days with no changes make no commit.
+1. **`scripts/refresh-open.mjs`** applies the differences between the committed data and the open sources. If any roster is missing it stops without changing anything. The log lists every change (`TEAM`, `STATUS`, `SIGNED`, `RETAINED`, `SKIPPED`).
+2. **`scripts/refresh-standings.mjs`** updates the standings.
+3. **`scripts/validate-data.mjs`** checks the result. Sheets untouched since the Spotrac import must still match Spotrac's totals. **If validation fails, nothing is committed.**
+4. If the data changed, it's committed to `main`, and Cloudflare Pages redeploys.
 
-**Alerts.** If some teams or the NHL API fail, whatever succeeded is still committed and the run is then marked failed, so GitHub emails you. The run's log lists what failed (`!! TOR multi-year FAILED: …`).
+If a step fails, the run is marked failed and GitHub emails you.
 
-**Stale teams.** A team whose pages still fail is listed in `meta.staleTeams` with the first day it failed, and removed once its pages read again (it only changes on those days, so quiet days still make no commit). The dashboard and that team's cap sheet then say its data is older than the rest, and validation warns once a team has been stale for more than 3 days.
-
-**Manual run inputs** (Actions → Refresh cap data → Run workflow):
-
-| Input | Use |
-|---|---|
-| `dry_run` | Scrape and log, but don't write or commit |
-| `debug_team` | Print one team's Spotrac table markup to the log, e.g. `NYI` |
-| `debug_player` | Also print table rows naming these players (`Name One\|Name Two`) |
-| `debug_url` | Only fetch and summarize these Spotrac URLs (comma-separated); no refresh |
-
-Spotrac rate-limits heavy use (HTTP 403 after several hundred requests), so avoid running the refresh many times in a row.
+**Contracts with no published value.** The log prints `UNPRICED <name>`, and the team's page says the player isn't included. To add one, put the deal in `data/manual-signings.json` with the page it came from.
 
 ## Running locally
 
@@ -74,11 +62,10 @@ npx playwright install chromium   # once
 npm run smoke          # headless browser test of the built site
 ```
 
-To refresh the data yourself (needs network access to Spotrac and the NHL API):
+To refresh the data yourself:
 
 ```sh
-npm run refresh                          # all teams
-node scripts/refresh-data.js TOR         # one team
+npm run refresh                          # apply changes
 REFRESH_DRY_RUN=true npm run refresh     # log only
 node scripts/refresh-standings.mjs
 ```
@@ -95,7 +82,9 @@ node scripts/refresh-standings.mjs
 | `scripts/build.mjs` | esbuild bundle (React included, so no third-party scripts), static pages, sitemap; sets `SITE_URL` |
 | `scripts/prerender.mjs` | A static page per team and view, plus the sitemap and robots.txt, for search engines |
 | `scripts/static-server.mjs` | Local server that routes like Cloudflare Pages (used by `npm run serve` and the smoke test) |
-| `scripts/refresh-data.js` | Spotrac scraper |
+| `scripts/refresh-open.mjs` | Daily update from open sources |
+| `scripts/refresh-data.js` | Spotrac importer (not run any more; its contract builder is still used) |
+| `data/manual-signings.json` | Deals entered by hand, each with its source |
 | `scripts/refresh-standings.mjs` | NHL standings and team names |
 | `scripts/season-window.mjs` | Season window, July 1 rollover, projected ceilings |
 | `scripts/validate-data.mjs` | Data checks (run in CI and before every data commit) |

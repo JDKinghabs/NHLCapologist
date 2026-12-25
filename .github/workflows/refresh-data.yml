@@ -1,11 +1,14 @@
 name: Refresh cap data
 
-# Re-scrapes Spotrac (each team's current cap page and multi-year page), refreshes
-# standings from the NHL API, validates the result, and commits
-# data/nhl-cap-data.json when it actually changed (days with no changes produce
-# no commit). The commit (pushed to main) triggers the Cloudflare Pages redeploy.
+# Carries the cap data forward from open sources (NHL rosters, the CC0
+# nhl-contracts dataset, ESPN's injury list), refreshes standings from the NHL
+# API, validates the result, and commits data/nhl-cap-data.json when it
+# changed. The commit (pushed to main) triggers the Cloudflare Pages redeploy.
 #
-# Failures: if some teams or the NHL API fail, whatever succeeded is still
+# Spotrac isn't contacted: it has refused this project's requests since
+# 2026-11-18.
+#
+# Failures: if one of the two steps fails, whatever succeeded is still
 # committed and the run is then marked failed, so GitHub emails the owner. If
 # the data fails validation, nothing is committed.
 
@@ -15,20 +18,8 @@ on:
     - cron: "0 9 * * *"
   workflow_dispatch: # allow manual runs from the Actions tab
     inputs:
-      debug_team:
-        description: "Print this team's Spotrac table markup to the log (e.g. NYI)"
-        required: false
-        default: ""
-      debug_player:
-        description: "Also print table rows containing this player name"
-        required: false
-        default: ""
-      debug_url:
-        description: "Only fetch and print these Spotrac URLs (comma-separated); no refresh"
-        required: false
-        default: ""
       dry_run:
-        description: "Scrape and log, but don't write or commit the data"
+        description: "Log the changes, but don't write or commit the data"
         type: boolean
         required: false
         default: false
@@ -53,21 +44,17 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Refresh data from Spotrac
+      - name: Refresh cap data from open sources
         id: cap
-        run: node scripts/refresh-data.js
-        # Exit 2 means some pages failed but the rest were written; commit those first.
+        run: node scripts/refresh-open.mjs
         continue-on-error: true
         env:
-          SPOTRAC_DEBUG: ${{ inputs.debug_team }}
-          SPOTRAC_DEBUG_PLAYER: ${{ inputs.debug_player }}
           REFRESH_DRY_RUN: ${{ inputs.dry_run }}
-          SPOTRAC_DEBUG_URL: ${{ inputs.debug_url }}
 
       - name: Refresh standings from the NHL API
         id: standings
         run: node scripts/refresh-standings.mjs
-        # Cap data still gets committed if the NHL API is down.
+        # Cap data still gets committed if the standings request fails.
         continue-on-error: true
         env:
           REFRESH_DRY_RUN: ${{ inputs.dry_run }}
@@ -91,5 +78,5 @@ jobs:
       - name: Fail the run if a refresh step failed
         if: steps.cap.outcome == 'failure' || steps.standings.outcome == 'failure'
         run: |
-          echo "::error::Refresh incomplete (Spotrac: ${{ steps.cap.outcome }}, NHL standings: ${{ steps.standings.outcome }}). Whatever succeeded was committed; the step logs list what failed."
+          echo "::error::Refresh incomplete (cap data: ${{ steps.cap.outcome }}, NHL standings: ${{ steps.standings.outcome }}). Whatever succeeded was committed; the step logs list what failed."
           exit 1
