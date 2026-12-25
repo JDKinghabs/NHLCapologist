@@ -126,10 +126,12 @@ export function validateData(data, { expectedTeams = 32, today = new Date() } = 
 
       const payroll = payrolls[abbr];
       const spotrac = spotracTotals(sheet.notes);
+      // Sheets carried forward by refresh-open.mjs have no total to match.
+      const carried = /carried forward/.test((sheet.notes || []).join());
       if (season === current) {
         const [low, high] = CURRENT_PAYROLL_RANGE;
         if (payroll < low * ceiling || payroll > high * ceiling) error(`${where}: payroll ${fmt(payroll)} is outside ${low * 100}-${high * 100}% of the ceiling`);
-        if (spotrac.allocations == null) return warnings.push(`${where}: no Spotrac total to reconcile with`);
+        if (spotrac.allocations == null) return carried || warnings.push(`${where}: no Spotrac total to reconcile with`);
         // The sheet adds Spotrac's cap-maximum cut as a charge and leaves out rows it refused.
         const capMaxCut = (sheet.adjustments || [])
           .filter((adj) => adj.label === "Salary cap maximum adjustment")
@@ -137,7 +139,7 @@ export function validateData(data, { expectedTeams = 32, today = new Date() } = 
         const diff = payroll - capMaxCut + spotrac.skipped - spotrac.allocations;
         if (Math.abs(diff) > TOLERANCE) error(`${where}: site payroll differs from Spotrac's total allocations ${fmt(spotrac.allocations)} by ${fmt(diff)}`);
       } else {
-        if (spotrac.totalCap == null) return warnings.push(`${where}: no Spotrac total to reconcile with`);
+        if (spotrac.totalCap == null) return carried || warnings.push(`${where}: no Spotrac total to reconcile with`);
         // Unitemized money is added as a "buried" charge, so the site is never below Spotrac;
         // a small, noted overage is accepted, as in the refresh script.
         const diff = payroll - spotrac.totalCap;

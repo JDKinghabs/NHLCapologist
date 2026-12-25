@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyMoves, buriedCapHit, matchPlayer, nameKey } from "../scripts/refresh-open.mjs";
+import { applyMoves, buriedCapHit, matchRosters, nameKey } from "../scripts/refresh-open.mjs";
 import { rebuildPlayersAndContracts } from "../scripts/refresh-data.js";
 
 const S = ["2026-27", "2027-28", "2028-29"];
@@ -91,11 +91,21 @@ test("reported retained salary is charged to the old team once", () => {
   assert.equal(data.capSheets[S[0]].AAA.adjustments.length, 1);
 });
 
-test("names match across accents and short forms, but not across positions", () => {
-  const players = [{ id: "a", name: "Mitch Marner", pos: "RW" }, { id: "b", name: "Elias Pettersson", pos: "C" }, { id: "c", name: "Elias Pettersson", pos: "D" }];
-  const teamOf = new Map([["a", "VGK"], ["b", "VAN"], ["c", "VAN"]]);
-  assert.equal(matchPlayer({ name: "Mitchell Marner", pos: "RW" }, "VGK", players, teamOf), "a");
-  assert.equal(matchPlayer({ name: "Elias Pettersson", pos: "D" }, "VAN", players, teamOf), "c");
+test("roster names match across accents and variants, not positions or brothers", () => {
+  const people = [
+    ["a", "Yegor Chinakhov", "RW", "PIT"], ["b", "Elias Pettersson", "C", "VAN"], ["c", "Elias Pettersson", "D", "VAN"],
+    ["d", "Jeffrey Truchon-Viel", "LW", "TBL"], ["e", "Luke Hughes", "D", "NJD"], ["f", "Anthony DeAngelo", "D", "NYI"],
+    ["g", "Mats Zuccarello-Aasen", "RW", "LAK"], ["h", "Rémi Poirier", "G", "WSH"],
+  ];
+  const players = people.map(([id, name, pos]) => ({ id, name, pos }));
+  const teamOf = new Map(people.map(([id, , , team]) => [id, team]));
+  const e = (nhlId, name, pos) => ({ nhlId, name, pos });
+  const pairs = matchRosters({
+    PIT: [e(1, "Egor Chinakhov", "RW")], VAN: [e(2, "Elias Pettersson", "D"), e(3, "Elias Pettersson", "C")],
+    TBL: [e(4, "Jeffrey Viel", "LW")], NJD: [e(5, "Luke Hughes", "D"), e(6, "Quinn Hughes", "D")],
+    NYI: [e(7, "Tony DeAngelo", "D")], LAK: [e(8, "Mats Zuccarello", "RW")], WSH: [e(9, "Remi Poirier", "G")],
+  }, players, teamOf);
+  assert.deepEqual([...pairs].sort((x, y) => x[0] - y[0]), [[1, "a"], [2, "c"], [3, "b"], [4, "d"], [5, "e"], [7, "f"], [8, "g"], [9, "h"]]);
   assert.equal(nameKey("Rémi Poirier"), "remipoirier");
   assert.equal(buriedCapHit(1e6, "2026-27"), 0);
 });
@@ -106,4 +116,16 @@ test("a $0 Spotrac row is dropped instead of failing validation", () => {
   rebuildPlayersAndContracts(data, new Map([["SR_9", { name: "Zero Row", pos: "C" }]]), new Map());
   assert.equal(find(data, S[0], "BBB", "SR_9"), undefined);
   assert.ok(data.contracts.every((c) => c.aav > 0));
+});
+
+test("hand-entered moves trade or remove a player once", () => {
+  const data = fixture();
+  const manualMoves = [
+    { player_name: "Sent Down", from: ["AAA"], to: "BBB", date: "2026-12-12" },
+    { player_name: "Hurt Goalie", from: ["AAA"], to: null, date: "2026-12-07", reason: "Contract terminated" },
+  ];
+  run(data, { manualMoves });
+  assert.equal(find(data, S[0], "BBB", "SR_3").aav, 3e6);
+  assert.ok(!data.contracts.some((c) => c.playerId === "SR_5"));
+  assert.equal(run(data, { manualMoves }).changed, 0);
 });

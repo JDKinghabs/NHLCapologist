@@ -43,6 +43,8 @@ If a step fails, the run is marked failed and GitHub emails you.
 
 **Contracts with no published value.** The log prints `UNPRICED <name>`, and the team's page says the player isn't included. To add one, put the deal in `data/manual-signings.json` with the page it came from.
 
+**Moves no NHL roster shows** (terminated contracts, trades of minor-leaguers) go in `data/manual-moves.json`, also with their source.
+
 ## Running locally
 
 Requires Node 22 or newer.

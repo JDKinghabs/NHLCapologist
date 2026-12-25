@@ -24,6 +24,7 @@ import { currentSeason, rollSeasonWindow, seasonAt } from "./season-window.mjs";
 
 const DATA_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "nhl-cap-data.json");
 const MANUAL_PATH = path.resolve(path.dirname(DATA_PATH), "manual-signings.json");
+const MOVES_PATH = path.resolve(path.dirname(DATA_PATH), "manual-moves.json");
 const NHL = "https://api-web.nhle.com/v1";
 const OPEN_DATA = "https://github.com/ehlersio/nhl-contracts/releases/download/contracts";
 const ESPN_INJURIES = "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/injuries";
@@ -39,27 +40,41 @@ export function buriedCapHit(aav, season) {
 
 export const nameKey = (name) =>
   String(name || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
-const lastNameKey = (name) => nameKey(String(name || "").trim().split(/\s+/).slice(1).join(" "));
 export const posGroup = (pos) => (pos === "D" || pos === "G" ? pos : "F");
 const POSITIONS = { L: "LW", R: "RW", C: "C", D: "D", G: "G" };
 const fullHit = (item) => item.aav ?? item.capHit;
 
-// Finds the site's player for an NHL roster entry: same name and position
-// group, then (for Mitch/Mitchell, Alex/Alexander) the only player on that
-// team with the same last name, position group and first initial.
-export function matchPlayer(entry, team, players, teamOf) {
-  const group = posGroup(entry.pos);
-  const sameGroup = players.filter((p) => posGroup(p.pos) === group);
-  const exact = sameGroup.filter((p) => nameKey(p.name) === nameKey(entry.name));
-  if (exact.length === 1) return exact[0].id;
-  if (exact.length > 1) return exact.find((p) => teamOf.get(p.id) === team)?.id || null;
-  const near = sameGroup.filter(
-    (p) =>
-      teamOf.get(p.id) === team &&
-      lastNameKey(p.name) === lastNameKey(entry.name) &&
-      nameKey(p.name)[0] === nameKey(entry.name)[0]
-  );
-  return near.length === 1 ? near[0].id : null;
+const surnames = (name) => String(name || "").trim().split(/\s+/).slice(1).join(" ").split(/[\s-]+/).map(nameKey).filter((part) => part.length > 2);
+const sharesSurname = (a, b) => surnames(a).some((part) => surnames(b).includes(part));
+
+// Pairs NHL roster entries with the site's players: the NHL id once known,
+// then the same name and position group, then name variants (Yegor/Egor,
+// Anthony/Tony, Viel/Truchon-Viel): the only two people left on one team with
+// a surname and position group in common. Returns Map nhlId -> playerId.
+export function matchRosters(rosters, players, teamOf) {
+  const pairs = new Map();
+  const used = new Set();
+  const pair = (entry, player) => {
+    pairs.set(entry.nhlId, player.id);
+    used.add(player.id);
+  };
+  const entries = Object.entries(rosters).flatMap(([team, roster]) => roster.map((entry) => ({ ...entry, team })));
+  const byNhlId = new Map(players.filter((p) => p.nhlId).map((p) => [p.nhlId, p]));
+  entries.forEach((e) => byNhlId.has(e.nhlId) && pair(e, byNhlId.get(e.nhlId)));
+
+  const left = () => entries.filter((e) => !pairs.has(e.nhlId));
+  const free = (e) => players.filter((p) => !used.has(p.id) && !p.nhlId && posGroup(p.pos) === posGroup(e.pos));
+  left().forEach((e) => {
+    const same = free(e).filter((p) => nameKey(p.name) === nameKey(e.name));
+    const match = same.length === 1 ? same[0] : same.find((p) => teamOf.get(p.id) === e.team);
+    if (match) pair(e, match);
+  });
+  left().forEach((e, _, rest) => {
+    const near = free(e).filter((p) => teamOf.get(p.id) === e.team && sharesSurname(p.name, e.name));
+    const rivals = rest.filter((o) => o.team === e.team && posGroup(o.pos) === posGroup(e.pos) && sharesSurname(o.name, e.name));
+    if (near.length === 1 && rivals.length === 1) pair(e, near[0]);
+  });
+  return pairs;
 }
 
 // Rows with a published value; the cap hit wins over the average annual value.
@@ -70,7 +85,7 @@ const expiryOf = (row) => (String(row.expiry_status || "").match(/^(UFA|RFA)/) |
 // signings: nhl-contracts "contracts" rows; ltir: its "ltir" rows
 // retained: its "dead_cap" rows
 // injured: Map nameKey -> ESPN status; whereabouts: Map playerId -> team (players on no roster)
-export function applyMoves(data, { rosters, signings, ltir = [], retained = [], injured = null, whereabouts = new Map() }) {
+export function applyMoves(data, { rosters, signings, ltir = [], retained = [], injured = null, whereabouts = new Map(), manualMoves = [] }) {
   const log = [];
   const changed = new Set(); // "season|team" sheets that no longer equal Spotrac's
   const [season, ...future] = data.meta.seasons;
@@ -134,14 +149,32 @@ export function applyMoves(data, { rosters, signings, ltir = [], retained = [], 
     log.push(`TEAM ${players.get(id)?.name || id}: ${from} -> ${to}`);
   };
 
+  // 0. Moves entered by hand: terminated contracts and minor-league trades,
+  // which no NHL roster shows. Each applies once, while he's still on "from".
+  manualMoves
+    .filter((m) => m.date > data.meta.baseline.date)
+    .forEach((m) => {
+      const player = [...players.values()].find((p) => nameKey(p.name) === nameKey(m.player_name) && m.from.includes(teamOf.get(p.id)));
+      if (!player) return;
+      const from = teamOf.get(player.id);
+      if (m.to) return move(player.id, from, m.to);
+      data.meta.seasons.forEach((s) => {
+        if (!find(s, from, player.id)) return;
+        sheets(s)[from].items = sheets(s)[from].items.filter((i) => i.playerId !== player.id);
+        touch(s, from);
+      });
+      teamOf.delete(player.id);
+      log.push(`REMOVED ${player.name} (${from}): ${m.reason}`);
+    });
+
   // 1. Match every NHL roster entry to a player on the site.
   const idByNhl = new Map();
   const onRoster = new Map(); // playerId -> team
   const unmatched = [];
+  const pairs = matchRosters(rosters, [...players.values()], teamOf);
   Object.entries(rosters).forEach(([team, roster]) =>
     roster.forEach((entry) => {
-      const known = [...players.values()].find((p) => p.nhlId === entry.nhlId)?.id;
-      const id = known || matchPlayer(entry, team, [...players.values()], teamOf);
+      const id = pairs.get(entry.nhlId);
       if (!id) return unmatched.push({ ...entry, team });
       idByNhl.set(entry.nhlId, id);
       onRoster.set(id, team);
@@ -257,8 +290,8 @@ export function applyMoves(data, { rosters, signings, ltir = [], retained = [], 
       else if (was === "ir" && injured && !hurt) now = "active";
       else if (was === "active" && onIr) now = "ir";
     } else if (was === "active" && !injured?.has(key)) now = "minors";
-    else if (was === "ltir" && endedLtir.has(key) && !injured?.has(key)) now = "minors";
-    else if (was === "ir" && injured && !injured.has(key)) now = "minors";
+    // Off the roster but on IR or LTIR: he stays there. Career-ending injuries
+    // drop off every list, so absence alone doesn't mean he was sent down.
     if (now !== was) {
       place(team, id, now);
       log.push(`STATUS ${name} (${team}): ${was} -> ${now}`);
@@ -398,7 +431,8 @@ async function main() {
     }
   }
 
-  const { log, changed, unpriced } = applyMoves(data, { rosters, signings, ltir, retained, injured, whereabouts });
+  const manualMoves = fs.existsSync(MOVES_PATH) ? JSON.parse(fs.readFileSync(MOVES_PATH, "utf8")) : [];
+  const { log, changed, unpriced } = applyMoves(data, { rosters, signings, ltir, retained, injured, whereabouts, manualMoves });
   log.forEach((line) => console.log(line));
   unpriced.forEach((p) => console.log(`UNPRICED ${p.name} (${p.team})`));
 
