@@ -302,16 +302,24 @@ export function applyMoves(data, { rosters, signings, ltir = [], retained = [], 
   return { log, changed: changed.size, unpriced };
 }
 
+// The NHL API asks clients to slow down with HTTP 429, so its requests are
+// spaced out and a 429 waits as long as Retry-After says (or 30 s, 60 s...).
+const NHL_DELAY_MS = 2500;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function getJson(url) {
   let last;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    if (url.startsWith(NHL)) await sleep(NHL_DELAY_MS);
     try {
       const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(60_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
+      if (res.ok) return await res.json();
+      last = new Error(`HTTP ${res.status}`);
+      const wait = res.status === 429 ? Number(res.headers.get("retry-after")) * 1000 || 30_000 * attempt : 1500 * attempt;
+      if (attempt < 4) await sleep(Math.min(wait, 180_000));
     } catch (error) {
       last = error;
-      await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+      if (attempt < 4) await sleep(1500 * attempt);
     }
   }
   throw new Error(`${url}: ${last.message}`);

@@ -53,7 +53,7 @@ jobs:
 
       - name: Refresh standings from the NHL API
         id: standings
-        run: node scripts/refresh-standings.mjs
+        run: sleep 30 && node scripts/refresh-standings.mjs
         # Cap data still gets committed if the standings request fails.
         continue-on-error: true
         env:
