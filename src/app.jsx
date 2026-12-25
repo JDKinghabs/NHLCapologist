@@ -879,6 +879,7 @@ function TeamSummary({ team, data, totals, focus, onFocus }){
 function CapSheetView({ team, data, season, capCeiling }){
   const seasons = data.meta?.seasons || [];
   const stale = data.meta?.staleTeams?.[team.abbr];
+  const unpriced = (data.meta?.unpriced || []).filter(p => p.team === team.abbr);
   // On narrow screens the season columns scroll sideways; show a fade and a
   // hint while there are more columns to the right.
   const scrollRef = useRef(null);
@@ -963,6 +964,11 @@ function CapSheetView({ team, data, season, capCeiling }){
           Spotrac's {stale.pages.join(" and ")} page for the {team.name} couldn't be read since {stale.since}; this shows the last data read before then.
         </div>
       )}
+      {unpriced.length > 0 && (
+        <div className="stale-banner" role="note">
+          Not included because the contract value hasn't been published: {unpriced.map(p => p.name).join(", ")}.
+        </div>
+      )}
       {moreRight && <div className="swipe-hint" aria-hidden="true">Swipe for later seasons →</div>}
       <div style={{height:3,background:"#16a34a",borderRadius:"3px 3px 0 0"}}/>
       <div className="cap-sheet-frame">
@@ -998,7 +1004,7 @@ function CapSheetView({ team, data, season, capCeiling }){
         <span style={{display:"inline-flex",alignItems:"center",gap:5}}><IcoCoin/> Signing or performance bonus</span>
         <span><ExpiryPill kind="UFA"/> <ExpiryPill kind="RFA"/> Status when the contract ends</span>
         <span style={{color:"#b3bcc7"}}>Grey: cap hit not counted while in the minors</span>
-        <span style={{marginLeft:"auto",color:"#6b7685"}}>Contract data: Spotrac</span>
+        <span style={{marginLeft:"auto",color:"#6b7685"}}>Contract data: Spotrac{data.meta?.baseline ? `, NHL and nhl-contracts` : ""}</span>
       </div>
     </section>
   );
@@ -1261,8 +1267,15 @@ function App() {
 
       <footer className="site-footer">
         <p>
-          Contracts and cap figures from <a href="https://www.spotrac.com/nhl/cap/" target="_blank" rel="noopener noreferrer">Spotrac</a>,
-          refreshed daily (last update {data.meta?.updated || "unknown"}).
+          {data.meta?.baseline ? <>
+            Contracts and cap figures from <a href="https://www.spotrac.com/nhl/cap/" target="_blank" rel="noopener noreferrer">Spotrac</a> as of {data.meta.baseline.date},
+            carried forward daily with <a href="https://www.nhl.com/" target="_blank" rel="noopener noreferrer">NHL</a> rosters
+            and signings from <a href="https://github.com/ehlersio/nhl-contracts" target="_blank" rel="noopener noreferrer">nhl-contracts</a> (last update {data.meta?.updated || "unknown"}).
+            Payrolls are estimates.
+          </> : <>
+            Contracts and cap figures from <a href="https://www.spotrac.com/nhl/cap/" target="_blank" rel="noopener noreferrer">Spotrac</a>,
+            refreshed daily (last update {data.meta?.updated || "unknown"}).
+          </>}{" "}
           Standings and team names from the <a href="https://www.nhl.com/standings" target="_blank" rel="noopener noreferrer">NHL</a>
           {data.meta?.standingsAsOf ? ` (as of ${data.meta.standingsAsOf})` : ""}.
           {(() => {

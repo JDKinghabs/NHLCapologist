@@ -1,0 +1,10 @@
+[
+  { "player_name": "Ilya Lyubushkin", "from": ["NSH", "WPG"], "to": null, "date": "2026-12-07", "reason": "Contract terminated", "source": "https://www.tsn.ca/nhl/article/jets-place-d-lyubushkin-on-unconditional-waivers-to-terminate-deal/" },
+  { "player_name": "Spencer Martin", "from": ["NYR"], "to": "CHI", "date": "2026-11-15", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" },
+  { "player_name": "Jeremy Davies", "from": ["VGK"], "to": "MIN", "date": "2026-11-16", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" },
+  { "player_name": "Riley Thompson", "from": ["PHI"], "to": "LAK", "date": "2026-12-12", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" },
+  { "player_name": "Erik Portillo", "from": ["LAK"], "to": "PHI", "date": "2026-12-12", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" },
+  { "player_name": "Yegor Sidorov", "from": ["ANA"], "to": "NYR", "date": "2026-12-13", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" },
+  { "player_name": "Dylan Roobroeck", "from": ["NYR"], "to": "ANA", "date": "2026-12-13", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" },
+  { "player_name": "Brady Stonehouse", "from": ["EDM"], "to": "PIT", "date": "2026-12-16", "reason": "Trade", "source": "https://www.nhl.com/news/topic/trade-coverage/2026-27-nhl-trades" }
+]

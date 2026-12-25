@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
+import { buildTeamData } from "../src/cap-math.js";
 import { validateData } from "../scripts/validate-data.mjs";
 
 const committed = JSON.parse(fs.readFileSync(new URL("../data/nhl-cap-data.json", import.meta.url), "utf8"));
@@ -25,7 +26,11 @@ test("a cap sheet player without a contract is caught", () => {
 
 test("a cap hit that no longer matches Spotrac's total is caught", () => {
   const data = copy();
-  const { item } = firstItem(data);
+  const { abbr, sheet, item } = firstItem(data);
+  // The committed sheets may be carried forward without a Spotrac total.
+  const payroll = buildTeamData(data, current, data.meta.caps[current].ceiling).find((team) => team.abbr === abbr).payroll;
+  const cut = sheet.adjustments.filter((adj) => adj.label === "Salary cap maximum adjustment").reduce((sum, adj) => sum + adj.amount, 0);
+  sheet.notes = [`Spotrac total allocations=$${Math.round(payroll - cut).toLocaleString("en-US")}; cap space=n/a.`];
   item.capHit += 1_000_000;
   data.contracts.find((c) => c.playerId === item.playerId).capHits[current] += 1_000_000;
   assert.match(errorsOf(data), /differs from Spotrac's total allocations .* by \$1,000,000/);

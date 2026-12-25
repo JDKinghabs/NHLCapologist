@@ -695,15 +695,27 @@ function rebuildPlayersAndContracts(data, playerInfo, expiries) {
       if (item.clause && !contract.clause) contract.clause = item.clause;
     });
   });
-  contracts.forEach((contract) => {
+  // Spotrac sometimes lists a player with a $0 cap hit. There is no contract to
+  // show, so he is left out; otherwise the validator rejects the whole file (as
+  // it did every day from 2026-11-06 to 2026-11-17).
+  contracts
+    .filter((c) => !(c.aav > 0))
+    .forEach((c) => {
+      for (let n = 0; n < c.years; n++) {
+        const sheet = data.capSheets[seasonAt(c.startSeason, n)]?.[c.team];
+        if (sheet) sheet.items = sheet.items.filter((item) => item.playerId !== c.playerId);
+      }
+    });
+  const priced = contracts.filter((c) => c.aav > 0);
+  priced.forEach((contract) => {
     const end = seasonAt(contract.startSeason, contract.years);
     const expiry = (expiries.get(`${contract.team}|${contract.playerId}`) || []).find((entry) => entry.season === end);
     if (expiry) contract.expiryStatus = expiry.status;
   });
-  data.contracts = contracts;
+  data.contracts = priced;
 
   const existing = new Map((data.players || []).map((player) => [player.id, player]));
-  data.players = [...new Set(contracts.map((contract) => contract.playerId))].map((id) => {
+  data.players = [...new Set(priced.map((contract) => contract.playerId))].map((id) => {
     const player = { ...(existing.get(id) || { id, name: id, pos: "" }), ...(playerInfo.get(id) || {}) };
     if (!(player.age > 0)) delete player.age; // Spotrac lists no age for some prospects
     player.name = fixNameCase(player.name);

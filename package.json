@@ -6,7 +6,7 @@
   "description": "IceCap — NHL salary cap tracker (static site).",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "refresh": "node scripts/refresh-data.js",
+    "refresh": "node scripts/refresh-open.mjs",
     "serve": "node scripts/serve.mjs",
     "test": "node --test \"tests/*.test.mjs\"",
     "validate": "node scripts/validate-data.mjs",
