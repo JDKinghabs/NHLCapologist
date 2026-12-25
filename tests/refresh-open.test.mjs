@@ -49,6 +49,21 @@ test("rosters drive call-ups, send-downs, injuries and trades", () => {
   assert.doesNotMatch(data.capSheets[S[0]].AAA.notes.join(), /total allocations/);
 });
 
+test("a player leaves LTIR only on an activation or a game played since", () => {
+  const status = (extra) => {
+    const data = fixture();
+    find(data, S[0], "AAA", "SR_1").category = "ltir";
+    run(data, extra);
+    return find(data, S[0], "AAA", "SR_1").category;
+  };
+  const ltir = (until_basis) => [{ player_name: "Star Center", season: S[0], active: false, until: "2026-11-28", until_basis }];
+  assert.equal(status({}), "ltir");
+  assert.equal(status({ ltir: ltir("espn_injuries") }), "ltir");
+  assert.equal(status({ ltir: ltir("espn_transactions") }), "active");
+  assert.equal(status({ lastPlayed: new Map([["SR_1", "2026-10-09"]]) }), "ltir");
+  assert.equal(status({ lastPlayed: new Map([["SR_1", "2026-12-20"]]) }), "active");
+});
+
 test("running twice changes nothing", () => {
   const data = fixture();
   const signings = [{ contract_key: "x", player_id: 1, player_name: "Star Center", team: "AAA", signed_at: "2026-12-20", contract_type: "extension", term_years: 2, cap_hit_usd: 1e7, start_season: "2027-28" }];

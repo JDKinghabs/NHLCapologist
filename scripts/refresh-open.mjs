@@ -84,8 +84,9 @@ const expiryOf = (row) => (String(row.expiry_status || "").match(/^(UFA|RFA)/) |
 // rosters: { TEAM: [{ nhlId, name, pos, age }] }
 // signings: nhl-contracts "contracts" rows; ltir: its "ltir" rows
 // retained: its "dead_cap" rows
+// lastPlayed: Map playerId -> date of his last NHL game (players on LTIR)
 // injured: Map nameKey -> ESPN status; whereabouts: Map playerId -> team (players on no roster)
-export function applyMoves(data, { rosters, signings, ltir = [], retained = [], injured = null, whereabouts = new Map(), manualMoves = [] }) {
+export function applyMoves(data, { rosters, signings, ltir = [], retained = [], injured = null, whereabouts = new Map(), lastPlayed = new Map(), manualMoves = [] }) {
   const log = [];
   const changed = new Set(); // "season|team" sheets that no longer equal Spotrac's
   const [season, ...future] = data.meta.seasons;
@@ -267,7 +268,13 @@ export function applyMoves(data, { rosters, signings, ltir = [], retained = [], 
 
   // 4. Team changes, then roster status.
   const activeLtir = new Set(ltir.filter((r) => r.active && r.season === season).map((r) => nameKey(r.player_name)));
-  const endedLtir = new Set(ltir.filter((r) => !r.active && r.season === season && r.until > since).map((r) => nameKey(r.player_name)));
+  // Off LTIR only on a recorded activation or a game played since: season-ending
+  // injuries (Shesterkin, 2026-27) also drop off the injury lists.
+  const endedLtir = new Set(
+    ltir
+      .filter((r) => !r.active && r.season === season && r.until > since && /transactions|bluesky/.test(r.until_basis || ""))
+      .map((r) => nameKey(r.player_name))
+  );
   const startOf = [...teams].flatMap((t) => (sheets(season)[t]?.items || []).map((i) => [i.playerId, t]));
   startOf.forEach(([id, from]) => {
     const name = players.get(id)?.name || id;
@@ -286,7 +293,7 @@ export function applyMoves(data, { rosters, signings, ltir = [], retained = [], 
       const hurt = injured?.has(key);
       const onIr = /reserve/i.test(injured?.get(key) || "");
       if (was === "minors") now = "active";
-      else if (was === "ltir") now = endedLtir.has(key) || (injured && !hurt) ? "active" : was;
+      else if (was === "ltir") now = endedLtir.has(key) || (lastPlayed.get(id) || "") > since ? "active" : was;
       else if (was === "ir" && injured && !hurt) now = "active";
       else if (was === "active" && onIr) now = "ir";
     } else if (was === "active" && !injured?.has(key)) now = "minors";
@@ -412,19 +419,24 @@ async function main() {
   if (!injured.size) throw new Error("ESPN injury list is empty");
 
   // Players who left every NHL roster: ask the NHL which club holds them.
+  // Players on LTIR: ask when they last played.
   const rostered = new Set(Object.values(rosters).flat().map((e) => nameKey(e.name)));
   const nhlIds = new Map(signings.filter((r) => r.player_id).map((r) => [nameKey(r.player_name), r.player_id]));
   const playersById = new Map(data.players.map((p) => [p.id, p]));
   const whereabouts = new Map();
+  const lastPlayed = new Map();
   for (const sheet of Object.values(data.capSheets[data.meta.seasons[0]])) {
     for (const item of sheet.items) {
       const player = playersById.get(item.playerId);
-      if (item.category === "minors" || rostered.has(nameKey(player.name))) continue;
+      const onRoster = rostered.has(nameKey(player.name));
+      if (item.category !== "ltir" && (item.category === "minors" || onRoster)) continue;
       const nhlId = player.nhlId || nhlIds.get(nameKey(player.name));
       if (!nhlId) continue;
       try {
         const landing = await getJson(`${NHL}/player/${nhlId}/landing`);
-        if (landing.currentTeamAbbrev) whereabouts.set(player.id, landing.currentTeamAbbrev);
+        const games = (landing.last5Games || []).map((game) => game.gameDate).filter(Boolean).sort();
+        if (item.category === "ltir" && games.length) lastPlayed.set(player.id, games.pop());
+        if (!onRoster && landing.currentTeamAbbrev) whereabouts.set(player.id, landing.currentTeamAbbrev);
       } catch (error) {
         console.warn(`  ${player.name}: ${error.message}`);
       }
@@ -432,13 +444,13 @@ async function main() {
   }
 
   const manualMoves = fs.existsSync(MOVES_PATH) ? JSON.parse(fs.readFileSync(MOVES_PATH, "utf8")) : [];
-  const { log, changed, unpriced } = applyMoves(data, { rosters, signings, ltir, retained, injured, whereabouts, manualMoves });
+  const { log, changed, unpriced } = applyMoves(data, { rosters, signings, ltir, retained, injured, whereabouts, lastPlayed, manualMoves });
   log.forEach((line) => console.log(line));
   unpriced.forEach((p) => console.log(`UNPRICED ${p.name} (${p.team})`));
 
   data.meta.updated = new Date().toISOString().slice(0, 10);
   data.meta.contractsAsOf = String(stamp.updated_at || "").slice(0, 10);
-  data.meta.notes = `Payrolls are estimates: a full Spotrac import from ${data.meta.baseline.date}, updated daily with trades, roster moves and signings from public NHL data. Salary retained in trades since then is included only when it was reported.`;
+  data.meta.notes = `Payrolls are estimates of what today's roster costs over a full season, so a team that added players midseason can show as over the cap when it isn't. Based on a full Spotrac import from ${data.meta.baseline.date}, updated daily with trades, roster moves and signings from public NHL data. Salary retained in trades since then is included only when it was reported.`;
   console.log(`\n${log.length} changes across ${changed} cap sheets. Players: ${data.players.length} | Contracts: ${data.contracts.length} | nhl-contracts as of ${stamp.updated_at}`);
 
   if (DRY_RUN) return console.log("Dry run, not writing.");
